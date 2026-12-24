@@ -11,6 +11,45 @@ const CONTACTS_EXPIRY_KEY = 'contactsExpiry';
 const TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CONTACTS_WARNING = 5000;
 
+export function deduplicateContacts(contacts: Contact[], key: 'phone' | 'email' = 'phone'): { contacts: Contact[]; removed: number } {
+  const seen = new Set<string>();
+  const fieldPattern = key === 'phone' ? /phone|mobile|whatsapp|telepon|nomor|tel/i : /email|e-mail|mail/i;
+  const unique = contacts.filter((contact) => {
+    const field = Object.keys(contact).find((name) => fieldPattern.test(name));
+    const raw = contact[key] ?? (field ? contact[field] : '') ?? '';
+    const normalized = String(raw).trim().toLowerCase().replace(/[\s()+.-]/g, '');
+    if (!normalized) return true;
+    if (seen.has(normalized)) return false;
+    seen.add(normalized);
+    return true;
+  });
+  return { contacts: unique, removed: contacts.length - unique.length };
+}
+
+/** Parse contacts copied from a spreadsheet or pasted as one contact per line. */
+export function parsePastedContacts(text: string): { headers: string[]; contacts: Contact[] } {
+  const trimmed = text.trim();
+  if (!trimmed) return { headers: [], contacts: [] };
+  const firstLine = trimmed.split(/\r?\n/, 1)[0];
+  const hasHeader = /(?:^|[\t,;])(name|nama|phone|telepon|whatsapp|mobile|email)(?:$|[\t,;])/i.test(firstLine);
+  const parsed = Papa.parse<string[]>(trimmed, { header: hasHeader, skipEmptyLines: true, delimiter: '' });
+  if (hasHeader) {
+    const rows = parsed.data as unknown as Record<string, string>[];
+    const headers = parsed.meta.fields ?? [];
+    return { headers, contacts: rows.map((row) => ({ ...row })) };
+  }
+  const rows = parsed.data as string[][];
+  const width = Math.max(1, ...rows.map((row) => row.length));
+  const headers = width === 1 ? ['Phone'] : ['Name', 'Phone', 'Email'].slice(0, width);
+  const contacts = rows.map((row) => {
+    if (width === 1) return { Phone: String(row[0] ?? '').trim() };
+    const contact: Contact = {};
+    headers.forEach((header, index) => { contact[header] = String(row[index] ?? '').trim(); });
+    return contact;
+  }).filter((contact) => Object.values(contact).some((value) => Boolean(value?.trim())));
+  return { headers, contacts };
+}
+
 export function parseCSV(file: File): Promise<{ headers: string[]; contacts: Contact[] }> {
   return new Promise((resolve, reject) => {
     Papa.parse<Record<string, string>>(file, {

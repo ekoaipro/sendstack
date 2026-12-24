@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { parseCSV, loadContactsFromStorage, saveContactsToStorage, resolveTemplate, resolveSpin } from '../lib/csv-parser';
+import { parseCSV, parsePastedContacts, deduplicateContacts, loadContactsFromStorage, saveContactsToStorage, resolveTemplate, resolveSpin } from '../lib/csv-parser';
 import { sendToBackground } from '../lib/messaging';
 import type { ExtensionSettings } from '../lib/storage';
 import type { Contact } from '../lib/csv-parser';
@@ -41,6 +41,8 @@ export default function App() {
   const [summary, setSummary] = useState<{ sent: number; failed: number; skipped: number } | null>(null);
   const [dailyCount, setDailyCount] = useState({ sent: 0, limit: 200 });
   const [csvWarning, setCsvWarning] = useState('');
+  const [pasteText, setPasteText] = useState('');
+  const [duplicateCount, setDuplicateCount] = useState(0);
   const [errorBanner, setErrorBanner] = useState('');
   const [preflight, setPreflight] = useState<{ ready: boolean; failures: string[] } | null>(null);
   const [haltedJob, setHaltedJob] = useState<{ sent: number; total: number; error: string } | null>(null);
@@ -51,18 +53,18 @@ export default function App() {
   useEffect(() => {
     sendToBackground<ExtensionSettings>('GET_SETTINGS')
       .then(setSettings)
-      .catch(() => setErrorBanner('Failed to load settings — using defaults'));
+      .catch(() => setErrorBanner('Gagal memuat pengaturan — menggunakan default'));
 
     sendToBackground<{ sent: number; limit: number }>('GET_DAILY_COUNT')
       .then(setDailyCount)
-      .catch(() => setErrorBanner('Failed to load daily count'));
+      .catch(() => setErrorBanner('Gagal memuat statistik harian'));
 
     loadContactsFromStorage().then((saved) => {
       if (saved && saved.length > 0) {
         setContacts(saved);
         setHeaders(Object.keys(saved[0]));
       }
-    }).catch(() => setErrorBanner('Failed to load saved contacts'));
+    }).catch(() => setErrorBanner('Gagal memuat kontak tersimpan'));
 
     if (initialMode === 'whatsapp') {
       sendToBackground<{ status?: string; sent?: number; failed?: number; lastError?: string; contacts?: unknown[] } | null>('GET_ACTIVE_WA_JOB')
@@ -150,10 +152,13 @@ export default function App() {
 
   const handleFileUpload = useCallback(async (file: File) => {
     try {
-      const { headers: h, contacts: c } = await parseCSV(file);
+      const { headers: h, contacts: parsed } = await parseCSV(file);
+      const key = mode === 'whatsapp' ? 'phone' : 'email';
+      const { contacts: c, removed } = deduplicateContacts(parsed, key);
       setHeaders(h);
       setContacts(c);
-      setCsvWarning(c.length > 5000 ? `⚠️ ${c.length} contacts — approaching storage limit. Consider splitting the CSV.` : '');
+      setDuplicateCount(removed);
+      setCsvWarning(removed ? `${removed} kontak duplikat dihapus otomatis.` : (c.length > 5000 ? `⚠️ ${c.length} kontak — mendekati batas penyimpanan. Sebaiknya pecah file CSV.` : ''));
       // Auto-detect phone, email, and name columns
       const phonePat = [/phone/i, /واتساب/, /whatsapp/i, /mobile/i, /tel/i, /رقم/];
       const emailPat = [/email/i, /بريد/, /mail/i];
@@ -165,7 +170,30 @@ export default function App() {
     } catch (err) {
       setErrorBanner('Failed to parse CSV: ' + String(err));
     }
-  }, []);
+  }, [mode]);
+
+  const handlePasteContacts = useCallback(async () => {
+    try {
+      const { headers: h, contacts: parsed } = parsePastedContacts(pasteText);
+      if (!parsed.length) {
+        setErrorBanner('Tempel nomor, email, atau data tabel terlebih dahulu.');
+        return;
+      }
+      const { contacts: unique, removed } = deduplicateContacts(parsed, mode === 'whatsapp' ? 'phone' : 'email');
+      setHeaders(h);
+      setContacts(unique);
+      setDuplicateCount(removed);
+      setPasteText('');
+      setCsvWarning(removed ? `${removed} kontak duplikat dihapus otomatis.` : '');
+      setPhoneColumn(detectColumn(h, [/phone/i, /telepon/i, /whatsapp/i, /mobile/i, /nomor/i]));
+      setEmailColumn(detectColumn(h, [/email/i, /mail/i]));
+      setNameColumn(detectColumn(h, [/^name$/i, /^nama$/i, /full.?name/i]));
+      await saveContactsToStorage(unique);
+      setErrorBanner('');
+    } catch (err) {
+      setErrorBanner('Gagal membaca kontak: ' + String(err));
+    }
+  }, [pasteText, mode]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -191,10 +219,10 @@ export default function App() {
   const safePreview = DOMPurify.sanitize(resolvedPreview);
 
   function startJob() {
-    if (contacts.length === 0) { setErrorBanner('Please upload a CSV first.'); return; }
-    if (mode === 'email' && !subject) { setErrorBanner('Please enter a subject line.'); return; }
-    if (mode === 'email' && !emailColumn) { setErrorBanner('Please select which column contains email addresses.'); return; }
-    if (mode === 'whatsapp' && !phoneColumn) { setErrorBanner('Please select which column contains phone numbers.'); return; }
+    if (contacts.length === 0) { setErrorBanner('Silakan impor kontak CSV atau tempel kontak terlebih dahulu.'); return; }
+    if (mode === 'email' && !subject) { setErrorBanner('Silakan isi subjek email.'); return; }
+    if (mode === 'email' && !emailColumn) { setErrorBanner('Pilih kolom yang berisi alamat email.'); return; }
+    if (mode === 'whatsapp' && !phoneColumn) { setErrorBanner('Pilih kolom yang berisi nomor telepon.'); return; }
     setErrorBanner('');
     setStatus('sending');
     setLogs([]);
@@ -227,7 +255,7 @@ export default function App() {
             <path d="M60 32L36 44L12 32" stroke="#34d399" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
             <path d="M60 42L36 54L12 42" stroke="#6ee7b7" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
-          <span style={{ fontWeight: 700, fontSize: '15px' }}>Send<span style={{ color: '#34d399' }}>Stack</span></span>
+          <span style={{ fontWeight: 700, fontSize: '15px' }}>WA <span style={{ color: '#34d399' }}>BLAST</span></span>
         </div>
         <div style={{ display: 'flex', gap: '6px' }}>
           <button onClick={() => setMode('email')} style={{ background: mode === 'email' ? '#10b981' : 'transparent', color: mode === 'email' ? '#fff' : '#a1a1aa', border: '1px solid #262626', borderRadius: '6px', padding: '3px 10px', cursor: 'pointer', fontSize: '12px' }}>Email</button>
@@ -237,7 +265,7 @@ export default function App() {
 
       {/* Daily count */}
       <div style={{ background: '#171717', padding: '6px 16px', fontSize: '12px', borderBottom: '1px solid #262626', color: '#71717a' }}>
-        Today: <b style={{ color: '#a1a1aa' }}>{dailyCount.sent}</b> / {dailyCount.limit} messages sent
+        Hari ini: <b style={{ color: '#a1a1aa' }}>{dailyCount.sent}</b> / {dailyCount.limit} pesan terkirim
       </div>
 
       {/* Error banner */}
@@ -303,7 +331,7 @@ export default function App() {
 
         {/* CSV Upload */}
         <section>
-          <div style={{ fontWeight: 600, marginBottom: '6px', color: '#a1a1aa' }}>Contacts CSV</div>
+          <div style={{ fontWeight: 600, marginBottom: '6px', color: '#a1a1aa' }}>Kontak</div>
           <div
             onDrop={handleDrop}
             onDragOver={(e) => e.preventDefault()}
@@ -312,15 +340,29 @@ export default function App() {
           >
             {contacts.length > 0
               ? <span style={{ color: '#34d399' }}>{contacts.length} contacts loaded ({headers.join(', ')})</span>
-              : <span style={{ color: '#71717a' }}>Drop CSV here or click to browse</span>}
+              : <span style={{ color: '#71717a' }}>Jatuhkan file CSV di sini atau klik untuk memilih</span>}
           </div>
-          <input ref={fileInputRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={(e) => { if (e.target.files?.[0]) handleFileUpload(e.target.files[0]); }} />
+          <input ref={fileInputRef} type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={(e) => { if (e.target.files?.[0]) handleFileUpload(e.target.files[0]); }} />
+          <div style={{ marginTop: '10px', padding: '10px', background: '#111827', border: '1px solid #262626', borderRadius: '8px' }}>
+            <label style={{ display: 'block', color: '#a1a1aa', fontWeight: 600, marginBottom: '6px' }}>Tempel Kontak</label>
+            <textarea
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              rows={3}
+              placeholder={'Tempel nomor satu per baris, atau salin tabel dari Excel/Google Sheets.\nContoh: 62812xxxxxxx'}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px', resize: 'vertical', fontSize: '12px' }}
+            />
+            <button onClick={handlePasteContacts} disabled={!pasteText.trim()} style={{ marginTop: '6px', width: '100%', padding: '7px', background: '#059669', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}>
+              Tambahkan Kontak dari Clipboard
+            </button>
+          </div>
+          {duplicateCount > 0 && <div style={{ color: '#34d399', fontSize: '12px', marginTop: '4px' }}>{duplicateCount} kontak duplikat dihapus.</div>}
           {csvWarning && <div style={{ color: '#ff9f0a', fontSize: '12px', marginTop: '4px' }}>{csvWarning}</div>}
           {/* Column mapping */}
           {headers.length > 0 && (
             <div style={{ marginTop: '8px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <div style={{ flex: 1, minWidth: '120px' }}>
-                <label style={{ fontSize: '11px', color: '#71717a', display: 'block', marginBottom: '2px' }}>Name column</label>
+                <label style={{ fontSize: '11px', color: '#71717a', display: 'block', marginBottom: '2px' }}>Kolom nama</label>
                 <select
                   value={nameColumn}
                   onChange={(e) => setNameColumn(e.target.value)}
@@ -332,7 +374,7 @@ export default function App() {
               </div>
               <div style={{ flex: 1, minWidth: '120px' }}>
                 <label style={{ fontSize: '11px', color: '#71717a', display: 'block', marginBottom: '2px' }}>
-                  {mode === 'whatsapp' ? 'Phone column' : 'Email column'}
+                  {mode === 'whatsapp' ? 'Kolom nomor telepon' : 'Kolom email'}
                 </label>
                 <select
                   value={mode === 'whatsapp' ? phoneColumn : emailColumn}
@@ -349,7 +391,7 @@ export default function App() {
 
         {/* Template Editor */}
         <section>
-          <div style={{ fontWeight: 600, marginBottom: '6px', color: '#a1a1aa' }}>Message Template</div>
+          <div style={{ fontWeight: 600, marginBottom: '6px', color: '#a1a1aa' }}>Template Pesan</div>
           {mode === 'email' && (
             <input
               placeholder="Subject (supports {{Variable}})"
@@ -383,7 +425,7 @@ export default function App() {
         {/* Settings */}
         <section>
           <details>
-            <summary style={{ fontWeight: 600, cursor: 'pointer', color: '#a1a1aa' }}>Settings</summary>
+            <summary style={{ fontWeight: 600, cursor: 'pointer', color: '#a1a1aa' }}>Pengaturan</summary>
             <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div>
                 <label style={{ fontSize: '12px', display: 'block', marginBottom: '2px', color: '#71717a' }}>Delay Preset</label>
@@ -440,7 +482,7 @@ export default function App() {
             {status === 'sending' ? 'Sending...' : status === 'cooldown' ? `Cooldown ${cooldownRemaining}s` : 'Send Now'}
           </button>
           {(status === 'sending' || status === 'cooldown') && (
-            <button onClick={cancelJob} style={{ padding: '10px 14px', background: '#ff3b30', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Cancel</button>
+            <button onClick={cancelJob} style={{ padding: '10px 14px', background: '#ff3b30', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Batalkan</button>
           )}
         </section>
 
@@ -467,7 +509,7 @@ export default function App() {
         {/* Summary */}
         {summary && (
           <section style={{ background: 'rgba(52, 199, 89, 0.15)', border: '1px solid rgba(52, 199, 89, 0.3)', borderRadius: '8px', padding: '12px' }}>
-            <div style={{ fontWeight: 600, marginBottom: '4px', color: '#34c759' }}>Send Complete</div>
+            <div style={{ fontWeight: 600, marginBottom: '4px', color: '#34c759' }}>Pengiriman Selesai</div>
             <div style={{ color: '#a1a1aa' }}>Sent: <b style={{ color: '#34d399' }}>{summary.sent}</b> &nbsp; Failed: <b style={{ color: '#ff3b30' }}>{summary.failed}</b> &nbsp; Skipped: <b style={{ color: '#71717a' }}>{summary.skipped}</b></div>
           </section>
         )}
