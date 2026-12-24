@@ -13,9 +13,11 @@ const MAX_CONTACTS_WARNING = 5000;
 
 export function deduplicateContacts(contacts: Contact[], key: 'phone' | 'email' = 'phone'): { contacts: Contact[]; removed: number } {
   const seen = new Set<string>();
+  const fieldPattern = key === 'phone' ? /phone|mobile|whatsapp|telepon|nomor|tel/i : /email|e-mail|mail/i;
   const unique = contacts.filter((contact) => {
-    const raw = contact[key] ?? contact[key === 'phone' ? 'Phone' : 'Email'] ?? '';
-    const normalized = String(raw).trim().toLowerCase().replace(/[\\s()+.-]/g, '');
+    const field = Object.keys(contact).find((name) => fieldPattern.test(name));
+    const raw = contact[key] ?? (field ? contact[field] : '') ?? '';
+    const normalized = String(raw).trim().toLowerCase().replace(/[\s()+.-]/g, '');
     if (!normalized) return true;
     if (seen.has(normalized)) return false;
     seen.add(normalized);
@@ -28,8 +30,8 @@ export function deduplicateContacts(contacts: Contact[], key: 'phone' | 'email' 
 export function parsePastedContacts(text: string): { headers: string[]; contacts: Contact[] } {
   const trimmed = text.trim();
   if (!trimmed) return { headers: [], contacts: [] };
-  const firstLine = trimmed.split(/\\r?\\n/, 1)[0];
-  const hasHeader = /(?:^|[\\t,;])(name|nama|phone|telepon|whatsapp|mobile|email)(?:$|[\\t,;])/i.test(firstLine);
+  const firstLine = trimmed.split(/\r?\n/, 1)[0];
+  const hasHeader = /(?:^|[\t,;])(name|nama|phone|telepon|whatsapp|mobile|email)(?:$|[\t,;])/i.test(firstLine);
   const parsed = Papa.parse<string[]>(trimmed, { header: hasHeader, skipEmptyLines: true, delimiter: '' });
   if (hasHeader) {
     const rows = parsed.data as unknown as Record<string, string>[];
