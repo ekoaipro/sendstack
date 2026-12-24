@@ -14,8 +14,8 @@ export default function Options() {
 
   async function handleSave() {
     const errors: { delay?: string; batchSize?: string } = {};
-    if (settings.customDelaySeconds < 3) errors.delay = 'Delay must be at least 3 seconds.';
-    if (settings.batchSize < 5) errors.batchSize = 'Batch size must be at least 5.';
+    if (settings.customDelaySeconds < 3) errors.delay = 'Jeda minimal 3 detik.';
+    if (settings.batchSize < 5) errors.batchSize = 'Ukuran batch minimal 5 pesan.';
     if (Object.keys(errors).length > 0) { setValidationErrors(errors); return; }
     setValidationErrors({});
     await sendToBackground('SAVE_SETTINGS', settings as unknown as Record<string, unknown>);
@@ -41,17 +41,17 @@ export default function Options() {
           <path d="M60 32L36 44L12 32" stroke="#34d399" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
           <path d="M60 42L36 54L12 42" stroke="#6ee7b7" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
         </svg>
-        <h1 style={{ fontSize: '20px', margin: 0 }}>Send<span style={{ color: '#34d399' }}>Stack</span> — Options</h1>
+        <h1 style={{ fontSize: '20px', margin: 0 }}>WA <span style={{ color: '#34d399' }}>BLAST</span> — Pengaturan</h1>
       </div>
 
-      {field('Default Mode', (
+      {field('Mode Default', (
         <select value={settings.defaultMode} onChange={(e) => setSettings({ ...settings, defaultMode: e.target.value as ExtensionSettings['defaultMode'] })} style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px' }}>
           <option value="email">Email</option>
           <option value="whatsapp">WhatsApp</option>
         </select>
       ))}
 
-      {field('Delay Preset', (
+      {field('Preset Jeda', (
         <select value={settings.delayPreset} onChange={(e) => setSettings({ ...settings, delayPreset: e.target.value as ExtensionSettings['delayPreset'] })} style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px' }}>
           <option value="fast">Fast (5 s)</option>
           <option value="normal">Normal (10 s)</option>
@@ -60,45 +60,45 @@ export default function Options() {
         </select>
       ))}
 
-      {settings.delayPreset === 'custom' && field('Custom Delay (seconds, min 3)', (
+      {settings.delayPreset === 'custom' && field('Jeda Kustom (detik, minimal 3)', (
         <input type="number" min={3} max={60} value={settings.customDelaySeconds}
           onChange={(e) => setSettings({ ...settings, customDelaySeconds: Number(e.target.value) })}
           style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid', borderColor: validationErrors.delay ? '#ff3b30' : '#262626', borderRadius: '6px' }} />
       ), validationErrors.delay)}
 
-      {field('Random Jitter', (
+      {field('Variasi Jeda Acak', (
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#a1a1aa' }}>
           <input type="checkbox" checked={settings.jitterEnabled} onChange={(e) => setSettings({ ...settings, jitterEnabled: e.target.checked })} />
-          Enable ±30–50% random delay variation
+          Aktifkan variasi jeda acak ±30–50%
         </label>
       ))}
 
-      {field('Batch Size (messages per batch, min 5)', (
+      {field('Ukuran Batch (pesan per batch, minimal 5)', (
         <input type="number" min={5} max={100} value={settings.batchSize}
           onChange={(e) => setSettings({ ...settings, batchSize: Number(e.target.value) })}
           style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid', borderColor: validationErrors.batchSize ? '#ff3b30' : '#262626', borderRadius: '6px' }} />
       ), validationErrors.batchSize)}
 
-      {field('Batch Cool-down (seconds)', (
+      {field('Jeda Antar-Batch (detik)', (
         <input type="number" min={10} max={600} value={settings.cooldownSeconds}
           onChange={(e) => setSettings({ ...settings, cooldownSeconds: Number(e.target.value) })}
           style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px' }} />
       ))}
 
-      {field('Daily Message Limit', (
+      {field('Batas Pesan Harian', (
         <input type="number" min={1} max={1000} value={settings.dailyLimit}
           onChange={(e) => setSettings({ ...settings, dailyLimit: Number(e.target.value) })}
           style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px' }} />
       ))}
 
-      {field('Spin Syntax', (
+      {field('Variasi Teks (Spin Syntax)', (
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#a1a1aa' }}>
           <input type="checkbox" checked={settings.spinSyntaxEnabled} onChange={(e) => setSettings({ ...settings, spinSyntaxEnabled: e.target.checked })} />
-          Enable spin syntax {'{A|B|C}'}
+          Aktifkan variasi teks {'{A|B|C}'}
         </label>
       ))}
 
-      {field('Sidebar Position', (
+      {field('Posisi Panel', (
         <select value={settings.sidebarPosition} onChange={(e) => setSettings({ ...settings, sidebarPosition: e.target.value as ExtensionSettings['sidebarPosition'] })} style={{ width: '100%', padding: '6px', background: '#171717', color: '#fafafa', border: '1px solid #262626', borderRadius: '6px' }}>
           <option value="right">Right</option>
           <option value="left">Left</option>
@@ -106,7 +106,7 @@ export default function Options() {
       ))}
 
       <button onClick={handleSave} style={{ padding: '10px 24px', background: '#10b981', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '15px' }}>
-        {saved ? 'Saved!' : 'Save Settings'}
+        {saved ? 'Tersimpan!' : 'Simpan Pengaturan'}
       </button>
     </div>
   );
